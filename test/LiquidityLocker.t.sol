@@ -654,7 +654,10 @@ contract LiquidityLockerTest is Test {
     uint32 constant LP_LOCK_MAX = type(uint32).max - 1; // the largest value that is not the unavailability sentinel
 
     /// @dev The ERC-8376 `lockedLiquidity` and `lpLockRemaining` inputs for a pool, computed from conforming lockers as
-    ///      the specification's "Detector inputs" describes, at window end `t`.
+    ///      the specification's "Detector inputs" describes, at window end `t`. A timed lock counts only while its
+    ///      `unlockAt` is later than `t`: where a locker's `earliestUnlock` is not, its locks of the pool are listed and
+    ///      only the unreleased ones still timed past `t` are summed, so the share and the time left describe the same
+    ///      locks.
     function _detectorInputs(ILiquidityLocks[] memory lockers, address pool, uint256 t)
         internal
         view
@@ -664,11 +667,23 @@ contract LiquidityLockerTest is Test {
         uint256 shortest = type(uint256).max;
         for (uint256 i; i < lockers.length; ++i) {
             (uint256 permanent, uint256 timed, uint64 earliestUnlock) = lockers[i].lockedLiquidity(pool, bytes32(0));
-            lockedLiquidity += permanent + timed;
+            lockedLiquidity += permanent;
             if (timed == 0) continue;
-            anyTimed = true;
-            uint256 left = earliestUnlock > t ? earliestUnlock - t : 0;
-            if (left < shortest) shortest = left;
+            if (earliestUnlock > t) {
+                lockedLiquidity += timed;
+                anyTimed = true;
+                if (earliestUnlock - t < shortest) shortest = earliestUnlock - t;
+                continue;
+            }
+            // a lapsed lock is among them: list the pool's locks and keep those still timed past t
+            uint256[] memory ids = lockers[i].liquidityLocksOfPool(pool, bytes32(0), 0, type(uint256).max);
+            for (uint256 j; j < ids.length; ++j) {
+                ILiquidityLocks.LiquidityLock memory l = lockers[i].getLiquidityLock(ids[j]);
+                if (l.amount == 0 || l.unlockAt == type(uint64).max || l.unlockAt <= t) continue;
+                lockedLiquidity += l.amount;
+                anyTimed = true;
+                if (l.unlockAt - t < shortest) shortest = l.unlockAt - t;
+            }
         }
         if (lockedLiquidity == 0) return (0, 0);
         if (!anyTimed || shortest >= LP_LOCK_MAX) return (lockedLiquidity, LP_LOCK_MAX);
@@ -715,9 +730,35 @@ contract LiquidityLockerTest is Test {
         assertEq(locked, 0);
         assertEq(remaining, 0);
 
-        vm.warp(IN_30D + 1); // the timed lock of the mixed pool has lapsed, still held
+        vm.warp(IN_30D + 1); // the timed lock of the mixed pool has lapsed, still held: it no longer counts
+        (uint256 p, uint256 tm,) = second.lockedLiquidity(address(otherPair), bytes32(0));
+        assertEq(p + tm, 20e18); // the locker still holds it
         (locked, remaining) = _detectorInputs(lockers, address(otherPair), IN_30D + 1);
-        assertEq(locked, 120e18);
+        assertEq(locked, 100e18); // the permanent lock alone
+        assertEq(remaining, LP_LOCK_MAX);
+        (locked, remaining) = _detectorInputs(lockers, v3Pool, IN_30D + 1);
+        assertEq(locked, 7e17); // both still timed past t
+        assertEq(remaining, 30 days - 1); // the 60-day lock, a second after the 30-day mark
+    }
+
+    function test_detectorInputs_allLocksLapsed_noneReleased_countAsNothing() public {
+        _lockTokens(pair, 100e18, IN_30D);
+        _lockTokens(pair, 50e18, IN_60D);
+        ILiquidityLocks[] memory lockers = new ILiquidityLocks[](1);
+        lockers[0] = locker;
+
+        vm.warp(IN_30D + 1); // one lapsed, one still timed: only the second counts
+        (uint256 locked, uint32 remaining) = _detectorInputs(lockers, address(pair), IN_30D + 1);
+        assertEq(locked, 50e18);
+        assertEq(remaining, 30 days - 1);
+
+        vm.warp(IN_60D); // both lapsed, neither released: anyone may release them now
+        (uint256 permanent, uint256 timed, uint64 earliest) = locker.lockedLiquidity(address(pair), bytes32(0));
+        assertEq(permanent, 0);
+        assertEq(timed, 150e18); // the view still sums what the locker holds
+        assertEq(earliest, IN_30D);
+        (locked, remaining) = _detectorInputs(lockers, address(pair), IN_60D);
+        assertEq(locked, 0); // no protective share
         assertEq(remaining, 0);
     }
 
