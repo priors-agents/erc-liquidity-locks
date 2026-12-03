@@ -6,8 +6,11 @@ summed per pool, so a scanner, a launchpad or a lender reads every conforming lo
 per locker. Which lockers to trust stays the reader's choice; the interface makes it checkable against what each locker
 holds.
 
-**Status: draft, submitted as [ethereum/ERCs#2107](https://github.com/ethereum/ERCs/pull/2107).** The text is in
-[`ERCS/erc-8463.md`](ERCS/erc-8463.md). The editors assigned it ERC-8463 on 2026-10-27. Discussion: [Ethereum
+**Status: Draft, on ethereum/ERCs master:
+[`ERCS/erc-8463.md`](https://github.com/ethereum/ERCs/blob/master/ERCS/erc-8463.md).** Merged on 2026-12-01
+([ethereum/ERCs#2107](https://github.com/ethereum/ERCs/pull/2107)), then updated by
+[#2278](https://github.com/ethereum/ERCs/pull/2278). The copy in [`ERCS/erc-8463.md`](ERCS/erc-8463.md) is master's at
+`f0c21dec`. The editors assigned it ERC-8463 on 2026-10-27. Discussion: [Ethereum
 Magicians](https://ethereum-magicians.org/t/erc-8463-liquidity-locks/30028).
 
 ## Why
